@@ -1,0 +1,22 @@
+# Environment
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets
+.env
+
+# Generated artefacts (training data goes to the Hugging Face Hub, not git)
+data/raw/
+data/generated/
+outputs/
+checkpoints/
+*.joblib
+*.egg-info/
+scores.jsonl
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
