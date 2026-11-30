@@ -12,10 +12,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))  # works without `pip install -e .`
 
 from grammaticality.io import read_jsonl, write_jsonl  # noqa: E402
-from grammaticality.model import load_model, score_texts  # noqa: E402
+from grammaticality.inference import load_scorer  # noqa: E402
 
 # Hugging Face model ID of the submitted model (a local checkpoint folder also works).
-DEFAULT_MODEL = str(Path(__file__).resolve().parent / "checkpoints/modernbert-base/best")
+DEFAULT_MODEL = str(Path(__file__).resolve().parent / "checkpoints/seeds/kb-v2-s14/best")  # TODO: HF ID
 
 
 def main() -> None:
@@ -27,8 +27,8 @@ def main() -> None:
     args = parser.parse_args()
 
     rows = read_jsonl(args.input)
-    tokenizer, model = load_model(args.model)
-    scores = score_texts([r["text"] for r in rows], tokenizer, model, batch_size=args.batch_size)
+    scorer = load_scorer(args.model)
+    scores = scorer.score([r["text"] for r in rows], batch_size=args.batch_size)
     write_jsonl(args.output, ({"id": r["id"], "score": float(s)} for r, s in zip(rows, scores)))
 
 

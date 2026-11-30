@@ -20,3 +20,9 @@ scores.jsonl
 .vscode/
 .idea/
 .DS_Store
+
+# Assistant / tool files
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+.ruff_cache/

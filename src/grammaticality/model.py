@@ -9,11 +9,7 @@ import numpy as np
 import torch
 from transformers import AutoModelForSequenceClassification, AutoTokenizer, PreTrainedModel, PreTrainedTokenizerBase
 
-MAX_LENGTH = 192  # tokens; the toy data's longest text is ~45 tokens, long passages ~120
-
-
-def pick_device() -> torch.device:
-    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+from grammaticality.inference import MAX_LENGTH, length_sorted_batches, pick_device
 
 
 def load_model(name_or_path: str, device: torch.device | None = None,
@@ -37,10 +33,8 @@ def score_texts(texts: Sequence[str], tokenizer: PreTrainedTokenizerBase, model:
     """
     was_training = model.training
     model.eval()
-    order = np.argsort([len(t) for t in texts], kind="stable")
     scores = np.empty(len(texts), dtype=np.float32)
-    for start in range(0, len(texts), batch_size):
-        idx = order[start:start + batch_size]
+    for idx in length_sorted_batches(texts, batch_size):
         enc = tokenizer([texts[i] for i in idx], padding=True, truncation=True,
                         max_length=max_length, return_tensors="pt").to(model.device)
         logits = model(**enc).logits.squeeze(-1).float()
