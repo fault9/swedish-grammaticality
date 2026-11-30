@@ -14,8 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))  # works withou
 from grammaticality.io import read_jsonl, write_jsonl  # noqa: E402
 from grammaticality.inference import load_scorer  # noqa: E402
 
-# Hugging Face model ID of the submitted model (a local checkpoint folder also works).
-DEFAULT_MODEL = str(Path(__file__).resolve().parent / "checkpoints/seeds/kb-v2-s14/best")  # TODO: HF ID
+# The submitted model on the Hugging Face Hub, pinned to an exact upload.
+DEFAULT_MODEL = "fault9/swedish-grammaticality-kb-bert"
+DEFAULT_REVISION = "074570cc8cd2cb39681682dcd67f3c73e8e54093"
 
 
 def main() -> None:
@@ -23,11 +24,12 @@ def main() -> None:
     parser.add_argument("--input", required=True, help="JSONL with one {'id', 'text'} per line")
     parser.add_argument("--output", required=True, help="JSONL to write one {'id', 'score'} per line")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Hugging Face model ID or local folder")
+    parser.add_argument("--revision", default=DEFAULT_REVISION, help="model commit hash (ignored for a local folder)")
     parser.add_argument("--batch-size", type=int, default=128)
     args = parser.parse_args()
 
     rows = read_jsonl(args.input)
-    scorer = load_scorer(args.model)
+    scorer = load_scorer(args.model, args.revision)
     scores = scorer.score([r["text"] for r in rows], batch_size=args.batch_size)
     write_jsonl(args.output, ({"id": r["id"], "score": float(s)} for r, s in zip(rows, scores)))
 
