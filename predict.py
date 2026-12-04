@@ -1,8 +1,9 @@
-"""Score Swedish texts for grammatical correctness (0 = poor, 1 = good).
+"""Grammaticality scores for Swedish texts, from 0 (ungrammatical) to 1 (well-formed).
 
     python predict.py --input test.jsonl --output scores.jsonl
 
-Each input line is {"id": ..., "text": "..."}; each output line is {"id": ..., "score": float}.
+Reads one {"id", "text"} object per line and writes one {"id", "score"} object per line, in the
+same order. The fine-tuned KB-BERT model is downloaded from the Hugging Face Hub on the first run.
 """
 
 import argparse
