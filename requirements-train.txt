@@ -1,0 +1,9 @@
+# Rebuilding the data, training and running the tests. The full tested lock is requirements-lock.txt.
+-r requirements.txt
+transformers==5.24.0
+datasets==5.2.0
+joblib==1.6.0  # starter baseline (baselines/svr) only
+pytest==9.2.0
+ruff==0.17.6
+spacy==3.8.18
+sv_core_news_sm @ https://github.com/explosion/spacy-models/releases/download/sv_core_news_sm-3.8.0/sv_core_news_sm-3.8.0-py3-none-any.whl

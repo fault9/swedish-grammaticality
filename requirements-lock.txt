@@ -1,3 +1,5 @@
+# Exact environment used for all results (Python 3.13, Windows, CUDA 12.8). torch is the CUDA build:
+#   pip install -r requirements-lock.txt --extra-index-url https://download.pytorch.org/whl/cu128
 accelerate==1.16.0
 annotated-doc==0.0.7
 annotated-types==0.8.0
@@ -51,6 +53,7 @@ PyYAML==6.0.4
 regex==2026.11.19
 requests==2.34.2
 rich==15.0.0
+ruff==0.17.6
 safetensors==0.8.0
 scikit-learn==1.9.1
 scipy==1.18.1

@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 def iter_jsonl(path: str | Path) -> Iterator[dict]:
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8-sig") as f:  # also accepts files saved with a BOM
         for line in f:
             if line.strip():
                 yield json.loads(line)

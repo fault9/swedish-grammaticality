@@ -1,13 +1,13 @@
 """Turning raw documents into clean Swedish prose passages.
 
 Raw sources (PDF extractions, Wikipedia dumps) contain tables, form fields, headings,
-bot-generated stubs and line-break hyphenation. Anything we keep here is later labelled
-as *grammatical*, so the filters are deliberately strict: it is far cheaper to throw away
-a good sentence than to teach the model that broken text is fine.
+bot-generated stubs and line-break hyphenation. Everything kept is labelled grammatical,
+so the filters are strict.
 """
 
 import random
 import re
+from collections import Counter
 
 # Abbreviations that end in a period but do not end a sentence.
 _ABBREVIATIONS = {
@@ -29,6 +29,9 @@ _ALLOWED_PUNCT = set(".,!?:;-–—'\"”“»«()%/&+§")
 _URL_OR_EMAIL = re.compile(r"https?://|www\.|\S+@\S+\.\w+")
 _SWEDISH_LETTERS = re.compile(r"[A-Za-zÅÄÖåäöÉéÜü]")
 _SENTENCE_END = re.compile(r"""[.!?]["'”»)]?$""")
+# Letter-spaced PDF text, e.g. "rä t tigh e t e r": four single letters in a row (three would
+# also catch abbreviations written without dots, "d v s", "p g a").
+_SPACED_LETTERS = re.compile(r"(?:^|\s)[^\W\d]\s[^\W\d]\s[^\W\d]\s[^\W\d](?=\s|$)")
 
 
 def normalize_whitespace(text: str) -> str:
@@ -60,7 +63,7 @@ def is_clean_sentence(sentence: str, min_words: int = 2, max_words: int = 40) ->
         return False
     if any(ch in sentence for ch in "|_[]{}<>#*=•…\t") or "  " in sentence or ".." in sentence:
         return False  # tables, form fields, Markdown, bullets, truncation
-    if _BROKEN_HYPHEN.search(sentence) or _URL_OR_EMAIL.search(sentence):
+    if _BROKEN_HYPHEN.search(sentence) or _URL_OR_EMAIL.search(sentence) or _SPACED_LETTERS.search(sentence):
         return False
     if any(not (ch.isalnum() or ch.isspace() or ch in _ALLOWED_PUNCT) for ch in sentence):
         return False  # soft hyphens (U+00AD), mojibake ("170A ¡ C"), symbols
@@ -98,3 +101,21 @@ def sample_passage(sentences: list[str], rng: random.Random,
 def dedup_key(text: str) -> str:
     """Normalised key for exact-duplicate removal (case, punctuation and spacing ignored)."""
     return re.sub(r"[^\wåäö]+", " ", text.lower()).strip()
+
+
+# Upper edges (in words) of the length bins used to resample training data.
+LENGTH_BINS = (5, 10, 15, 20, 30, 60, 10_000)
+LONG_SHARE = 0.10  # extra share of 30-60 word texts, beyond the toy data (robustness)
+
+
+def length_bin(text: str) -> int:
+    n = len(text.split())
+    return next(i for i, edge in enumerate(LENGTH_BINS) if n <= edge)
+
+
+def target_length_shares(toy_rows: list[dict]) -> dict[int, float]:
+    """Toy data's length distribution, with LONG_SHARE moved to the 30-60 word bin."""
+    counts = Counter(length_bin(r["text"]) for r in toy_rows)
+    shares = {b: (1 - LONG_SHARE) * counts[b] / len(toy_rows) for b in range(len(LENGTH_BINS))}
+    shares[LENGTH_BINS.index(60)] += LONG_SHARE
+    return shares

@@ -2,36 +2,36 @@
 
     python scripts/calibrate_error_weights.py
 
-A rule's share of the final errors depends on how often it finds a place in a passage, on
-which other rules compete for the same passage, and on the length resampling that comes after
-error injection (short passages rarely allow a V2 violation). Rather than modelling all of
-that, this script runs the generator on a sample of the clean corpus, measures the error mix
-the way the training set is built (weighting passages by length bin like build_training_set.py),
-and rescales each weight by target share / achieved share. A few rounds converge. Paste the
-printed weights into ERROR_RULES in src/grammaticality/error_generation.py.
+Runs the generator on a sample of the clean corpus, measures each rule's share of the errors
+(weighted by length bin, as in build_training_set.py) and rescales its weight by
+target share / measured share. Paste the printed weights into ERROR_RULES.
 """
 
 import argparse
 import random
-import sys
 from collections import Counter
 from pathlib import Path
 
 import spacy
 
-from grammaticality.error_generation import ERROR_COUNT_WEIGHTS, ERROR_RULES, ERROR_TARGETS, Lexicon, inject_errors
+from grammaticality.error_generation import (
+    ERROR_COUNT_WEIGHTS,
+    ERROR_RULES,
+    ERROR_TARGETS,
+    SPACY_MODEL,
+    Lexicon,
+    inject_errors,
+)
 from grammaticality.io import read_jsonl
+from grammaticality.text import length_bin, target_length_shares
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / "scripts"))
-from build_pairs import SPACY_MODEL  # noqa: E402
-from build_training_set import length_bin, target_length_shares  # noqa: E402
 
 
 def error_mix(docs, rows, lexicon, weights, length_factor, seed) -> dict:
     """Length-weighted share of each rule among all injected errors."""
     fired = Counter()
-    for row, doc in zip(rows, docs):
+    for row, doc in zip(rows, docs, strict=True):
         rng = random.Random(f"{seed}:{row['id']}")  # same per-passage seeding as build_pairs.py
         n_errors = rng.choices(list(ERROR_COUNT_WEIGHTS), weights=list(ERROR_COUNT_WEIGHTS.values()))[0]
         used = []
@@ -44,8 +44,10 @@ def error_mix(docs, rows, lexicon, weights, length_factor, seed) -> dict:
 
 
 def _tracking(fn, used: list):
+    """Wrap a rule so it records itself in `used` when it changes the text (as inject_errors counts)."""
     def rule(draft, lexicon, rng):
-        if (description := fn(draft, lexicon, rng)) is not None:
+        before = draft.render()
+        if (description := fn(draft, lexicon, rng)) is not None and draft.render() != before:
             used.append(fn)
         return description
     return rule

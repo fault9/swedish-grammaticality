@@ -14,8 +14,16 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from grammaticality.io import iter_jsonl, write_jsonl
-from grammaticality.sources import (FINEPDFS, TATOEBA, WIKIPEDIA, Document, Source,
-                                    iter_finepdfs, iter_tatoeba, iter_wikipedia)
+from grammaticality.sources import (
+    FINEPDFS,
+    TATOEBA,
+    WIKIPEDIA,
+    Document,
+    Source,
+    iter_finepdfs,
+    iter_tatoeba,
+    iter_wikipedia,
+)
 from grammaticality.text import clean_paragraph_sentences, dedup_key, sample_passage
 
 REPO = Path(__file__).resolve().parents[1]

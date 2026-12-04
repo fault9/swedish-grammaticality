@@ -1,19 +1,9 @@
-# Direct dependencies, pinned to the exact versions this project was tested with.
-# Install torch first from the PyTorch index matching your CUDA version, e.g.
-#   pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
-# (use .../whl/cpu for a CPU-only machine). The full transitive lock is in requirements-lock.txt.
+# Running predict.py and evaluate.py. Install torch first for your CUDA version, e.g.
+#   pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128   (or .../whl/cpu)
 torch==2.11.0
-transformers==5.24.0
 tokenizers==0.23.3
 safetensors==0.8.0
-accelerate==1.16.0
-datasets==5.2.0
 huggingface_hub==2.4.0
 numpy==2.5.5
 scipy==1.18.1
 scikit-learn==1.9.1
-joblib==1.6.0
-pytest==9.2.0
-# Data generation: Swedish tagger/parser used by the error generator
-spacy==3.8.18
-sv_core_news_sm @ https://github.com/explosion/spacy-models/releases/download/sv_core_news_sm-3.8.0/sv_core_news_sm-3.8.0-py3-none-any.whl

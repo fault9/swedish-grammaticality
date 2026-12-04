@@ -1,13 +1,7 @@
 """Synthetic grammatical errors for Swedish.
 
-Each error rule is a small function that takes a parsed passage (spaCy, UD morphology and
-dependencies) and introduces one error of a specific type, or returns None when the passage
-offers no place for that error. The error types and their sampling weights follow the
-`error` field of the organisers' toy data, and the score labels follow the toy data's
-scores per number of errors.
-
-Error rules only touch tokens no earlier error rule has touched, so several errors in one
-passage never interfere with each other.
+Each rule takes a spaCy-parsed passage and introduces one error of its type, or returns None if
+the passage has no place for it. Rules only edit tokens that no earlier rule has touched.
 """
 
 import random
@@ -17,15 +11,17 @@ from dataclasses import dataclass, field
 
 from spacy.tokens import Doc, Token
 
+SPACY_MODEL = "sv_core_news_sm"
+_VOWELS = set("aeiouyåäö")
 # Toy data: mean score of texts with 0, 1, 2 and 3 annotated errors.
 SCORE_BY_ERRORS = {0: 0.95, 1: 0.39, 2: 0.23, 3: 0.09}
 # Toy data: share of poor texts with 1, 2 and 3 errors.
 ERROR_COUNT_WEIGHTS = {1: 0.77, 2: 0.20, 3: 0.03}
 
 _CLOSING_PUNCT = tuple(",.!?:;)]}%”»")
+_AUXILIARY = ("aux", "aux:pass", "cop")
+_SUBORDINATE = {"ccomp", "advcl", "acl", "acl:relcl", "csubj"}
 
-
-# --------------------------------------------------------------------------- lexicon
 
 def _features(token: Token, names: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(",".join(token.morph.get(name)) for name in names)
@@ -38,11 +34,7 @@ _PARTICIPLE_FEATS = ("Gender", "Number", "Definite")
 
 @dataclass
 class Lexicon:
-    """Word forms and frequencies observed in the clean corpus.
-
-    spaCy can analyse word forms but cannot generate them, so inflected forms are looked
-    up here instead ("modellen" -> lemma "modell" -> the indefinite form seen in the corpus).
-    """
+    """Word forms seen in the clean corpus. spaCy analyses forms but cannot generate them."""
     forms: dict = field(default_factory=lambda: defaultdict(lambda: defaultdict(Counter)))
     vocab: Counter = field(default_factory=Counter)
     adjectives: Counter = field(default_factory=Counter)
@@ -70,9 +62,8 @@ class Lexicon:
         return counts.most_common(1)[0][0] if counts else None
 
     def verb_alternatives(self, token: Token) -> list[str]:
-        """Forms of the same verb from a *different* verb-form class: finite <-> infinitive <->
-        supine (anställde -> anställt, väntar -> vänta). Present <-> past is excluded on purpose:
-        a tense change is usually still grammatical ("Jag köper/köpte en jacka")."""
+        """Forms of the same verb in another class: finite, infinitive or supine (väntar -> vänta).
+        Present <-> past is excluded, since a tense change is usually still grammatical."""
         current = token.text.lower()
         current_form = token.morph.get("VerbForm")[0]
         voice = ",".join(token.morph.get("Voice"))
@@ -87,8 +78,6 @@ class Lexicon:
                 alternatives.add(form)
         return sorted(alternatives)
 
-
-# --------------------------------------------------------------------------- editing
 
 class Draft:
     """A passage being edited: replacements, deletions and moves of original tokens."""
@@ -140,10 +129,42 @@ def _match_case(original: str, new: str) -> str:
     return new[:1].upper() + new[1:] if original[:1].isupper() else new
 
 
+def _is_name(t: Token) -> bool:
+    """Capitalised nouns are skipped: the tagger often reads names as common nouns."""
+    return t.text[:1].isupper()
+
+
+def _finite_verb(clause: Token) -> Token | None:
+    """The clause head if finite, else its finite auxiliary or copula ("har ätit", "är sjuk")."""
+    if "Fin" in clause.morph.get("VerbForm"):
+        return clause
+    return next((c for c in clause.children if c.dep_ in _AUXILIARY and "Fin" in c.morph.get("VerbForm")), None)
+
+
+def _clause_head(verb: Token) -> Token:
+    """The main verb of the clause: the auxiliary's head, or the verb itself."""
+    return verb.head if verb.dep_ in _AUXILIARY else verb
+
+
+def _is_subordinate(clause_head: Token) -> bool:
+    return clause_head.dep_ in _SUBORDINATE or any(c.dep_ == "mark" for c in clause_head.children)
+
+
+def _in_subordinate_clause(verb: Token) -> bool:
+    return _is_subordinate(_clause_head(verb))
+
+
+def _apply(d: Draft, rng: random.Random, cands: list[tuple[Token, str]], error: str) -> str | None:
+    """Make one random (token, new text) replacement from `cands`; return the error type."""
+    if not cands:
+        return None
+    t, new = rng.choice(cands)
+    d.replace(t.i, new)
+    return error
+
+
 ErrorRule = Callable[[Draft, Lexicon, random.Random], str | None]
 
-
-# --------------------------------------------------------------------------- error rules
 
 _GENDER_SWAP = {
     "en": "ett", "ett": "en", "den": "det", "det": "den", "min": "mitt", "mitt": "min",
@@ -155,13 +176,10 @@ _GENDER_SWAP = {
 
 def wrong_gender(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
     """en hus / ett bil / den nya huset: determiner with the wrong grammatical gender."""
-    cands = [t for t in d.doc if t.text.lower() in _GENDER_SWAP and t.dep_ == "det"
-             and t.head.pos_ == "NOUN" and "Sing" in t.head.morph.get("Number") and d.free(t.i)]
-    if not cands:
-        return None
-    t = rng.choice(cands)
-    d.replace(t.i, _match_case(t.text, _GENDER_SWAP[t.text.lower()]))
-    return "wrong grammatical gender"
+    cands = [(t, _match_case(t.text, _GENDER_SWAP[t.text.lower()])) for t in d.doc
+             if t.text.lower() in _GENDER_SWAP and t.dep_ == "det" and t.head.pos_ == "NOUN"
+             and "Sing" in t.head.morph.get("Number") and d.free(t.i)]
+    return _apply(d, rng, cands, "wrong grammatical gender")
 
 
 def adjective_agreement(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
@@ -175,14 +193,10 @@ def adjective_agreement(d: Draft, lex: Lexicon, rng: random.Random) -> str | Non
                 cands.append((t, _match_case(t.text, t.lemma_)))  # gemensamt/stora -> gemensam/stor
         elif ("Com" in t.morph.get("Gender") and "Ind" in t.morph.get("Definite")
               and not t.lemma_.endswith(("t", "d"))):
-            suffix = "tt" if t.lemma_[-1] in "aeiouyåäö" else "t"
+            suffix = "tt" if t.lemma_[-1] in _VOWELS else "t"
             if lex.known(t.text + suffix):
                 cands.append((t, t.text + suffix))  # en stor bil -> en stort bil, en ny -> en nytt
-    if not cands:
-        return None
-    t, new = rng.choice(cands)
-    d.replace(t.i, new)
-    return "agreement error"
+    return _apply(d, rng, cands, "agreement error")
 
 
 def participle_agreement(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
@@ -207,11 +221,7 @@ def participle_agreement(d: Draft, lex: Lexicon, rng: random.Random) -> str | No
                  if feats not in own and (form := counts.most_common(1)[0][0]) != current and lex.known(form)}
         if forms:
             cands.append((t, _match_case(t.text, rng.choice(sorted(forms)))))
-    if not cands:
-        return None
-    t, new = rng.choice(cands)
-    d.replace(t.i, new)
-    return "participle agreement"
+    return _apply(d, rng, cands, "participle agreement")
 
 
 # Comparatives whose base form a learner would put after "mer"/"mest" (äldre -> mer gammal).
@@ -219,11 +229,10 @@ _IRREGULAR_COMPARISON = {"äldre": "gammal", "äldst": "gammal", "äldsta": "gam
                          "störst": "stor", "största": "stora", "längre": "lång", "yngre": "ung",
                          "högre": "hög", "tyngre": "tung", "mindre": "liten", "bättre": "bra", "bäst": "bra"}
 _DEGREE_SUFFIXES = {"Cmp": ("are", "re"), "Sup": ("ast", "aste", "st", "sta")}
-_VOWELS = set("aeiouyåäö")
 
 
 def _one_syllable(word: str) -> bool:
-    return sum(1 for a, b in zip(" " + word, word) if b in _VOWELS and a not in _VOWELS) == 1
+    return sum(1 for a, b in zip(" " + word, word, strict=False) if b in _VOWELS and a not in _VOWELS) == 1
 
 
 def periphrastic_comparison(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
@@ -249,18 +258,14 @@ def periphrastic_comparison(d: Draft, lex: Lexicon, rng: random.Random) -> str |
         if base and lex.known(base):
             adverb = "mer" if degree[0] == "Cmp" else "mest"
             cands.append((t, _match_case(t.text, f"{adverb} {base}")))
-    if not cands:
-        return None
-    t, new = rng.choice(cands)
-    d.replace(t.i, new)
-    return "periphrastic comparison"
+    return _apply(d, rng, cands, "periphrastic comparison")
 
 
 def wrong_definiteness(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
     """Den svenska modell / en bilen: noun in the wrong definite/indefinite form."""
     cands = []
     for t in d.doc:
-        if t.pos_ != "NOUN" or not d.free(t.i) or not t.is_alpha:
+        if t.pos_ != "NOUN" or not d.free(t.i) or not t.is_alpha or _is_name(t):
             continue
         number, definite, case = _features(t, _NOUN_FEATS)
         flipped = {"Def": "Ind", "Ind": "Def"}.get(definite)
@@ -269,24 +274,14 @@ def wrong_definiteness(d: Draft, lex: Lexicon, rng: random.Random) -> str | None
         has_article = any(c.dep_ == "det" for c in t.children)
         if definite == "Ind" and not has_article:
             continue  # bare indefinites ("Jag dricker kaffe") have many grammatical readings
+        if definite == "Def" and number == "Plur" and not any(c.dep_ in ("det", "amod") for c in t.children):
+            continue  # bare plurals work either way: "till områdena/områden kring älven"
         new = lex.form(t.lemma_, "NOUN", (number, flipped, case))
         if new is None and definite == "Def" and number == "Sing":
             new = t.lemma_
         if new and new != t.text.lower() and lex.known(new):
             cands.append((t, _match_case(t.text, new)))
-    if not cands:
-        return None
-    t, new = rng.choice(cands)
-    d.replace(t.i, new)
-    return "wrong definite/indefinite form"
-
-
-_AUXILIARY = ("aux", "aux:pass", "cop")
-
-
-def _in_subordinate_clause(verb: Token) -> bool:
-    clause_head = verb.head if verb.dep_ in _AUXILIARY else verb
-    return clause_head.dep_ in _SUBORDINATE or any(c.dep_ == "mark" for c in clause_head.children)
+    return _apply(d, rng, cands, "wrong definite/indefinite form")
 
 
 def wrong_verb_form(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
@@ -297,9 +292,7 @@ def wrong_verb_form(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
     rng.shuffle(cands)
     for t in cands:
         alternatives = [a for a in lex.verb_alternatives(t) if lex.known(a)]
-        if _in_subordinate_clause(t):
-            # Swedish may drop "har" in subordinate clauses ("eftersom han kommit"), so a
-            # supine there can be grammatical: only offer finite <-> infinitive swaps.
+        if _in_subordinate_clause(t):  # "eftersom han kommit" is fine: no supines here
             supines = {f for (vf, *_), c in lex.forms.get((t.lemma_, t.pos_), {}).items()
                        if vf == "Sup" for f in c}
             alternatives = [a for a in alternatives if a not in supines]
@@ -309,10 +302,8 @@ def wrong_verb_form(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
     return None
 
 
-# Common strong and irregular verbs: infinitive -> (past forms, supine). Learners and children
-# inflect these as if they were regular: sprang -> "springde", sa -> "sägde", gick -> "gådde",
-# skrivit -> "skrivt". The table is matched on word forms, because spaCy's lemmas for
-# irregular verbs are unreliable (it misses "sprang", "åt", "skrivit").
+# Strong and irregular verbs: infinitive -> (past forms, supine). Matched on word forms, because
+# spaCy's lemmas for these verbs are unreliable.
 _IRREGULAR_VERBS = {
     "binda": ("band", "bundit"), "bita": ("bet", "bitit"), "bjuda": ("bjöd", "bjudit"),
     "bli": ("blev", "blivit"), "bryta": ("bröt", "brutit"), "bära": ("bar", "burit"),
@@ -334,9 +325,7 @@ _IRREGULAR_VERBS = {
     "vrida": ("vred", "vridit"), "välja": ("valde", "valt"), "äta": ("åt", "ätit"),
 }
 _PAST_TO_INFINITIVE = {p: inf for inf, (pasts, _) in _IRREGULAR_VERBS.items() for p in pasts.split()}
-# Forms that are also common nouns, prepositions or adjectives (åt, steg, drog, låg, ...):
-# only changed when the tagger says they are verbs. Other forms (sprang, gick, skrev) are
-# unambiguous, so the tagger's frequent mistakes on them ("sprang" as a noun) do not matter.
+# Forms that are also other words (åt, steg, låg): only changed when tagged as verbs.
 _AMBIGUOUS_FORMS = {"åt", "bar", "band", "steg", "drog", "låg", "red", "sov", "satt", "sken",
                     "for", "log", "lät", "la", "kom", "bet", "stal"}
 _SUPINE_TO_INFINITIVE = {sup: inf for inf, (_, sup) in _IRREGULAR_VERBS.items()}
@@ -361,11 +350,7 @@ def _regularized(lemma: str, verb_form: str) -> str | None:
 
 
 def regularized_verb(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
-    """sprang -> springde, sa -> sägde, har skrivit -> har skrivt: regular ending on an irregular verb.
-
-    These forms are deliberately non-words: unlike accidental non-words from tagging mistakes,
-    they are errors people actually make.
-    """
+    """sprang -> springde, sa -> sägde, har skrivit -> har skrivt: regular ending on an irregular verb."""
     cands = []
     for t in d.doc:
         word = t.text.lower()
@@ -382,11 +367,7 @@ def regularized_verb(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
             continue
         if new and new != t.text.lower() and not lex.known(new, min_count=1):
             cands.append((t, _match_case(t.text, new)))
-    if not cands:
-        return None
-    t, new = rng.choice(cands)
-    d.replace(t.i, new)
-    return "over-regularised verb form"
+    return _apply(d, rng, cands, "over-regularised verb form")
 
 
 # "Tack" -> "Tacka" is itself an imperative; "Var" (where) -> "Vara" is not an imperative error.
@@ -395,11 +376,10 @@ _NOT_IMPERATIVE_WORDS = {"var"}
 
 
 def infinitive_for_imperative(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
-    """Ring mig! -> Ringa mig!; Värm ugnen -> Värma ugnen: infinitive used as an imperative.
+    """Ring mig! -> Ringa mig!: infinitive used as an imperative.
 
-    spaCy often misses sentence-initial imperatives (it tags "Värm" as an infinitive and
-    "Stäng" as an adverb), so a sentence-initial word also counts when word + "a" is a known
-    infinitive and the word has no subject of its own ("Bor du här?" is a question).
+    spaCy often mistags sentence-initial imperatives, so a sentence-initial word without a
+    subject also counts when word + "a" is a known infinitive.
     """
     cands = []
     for t in d.doc:
@@ -415,11 +395,7 @@ def infinitive_for_imperative(d: Draft, lex: Lexicon, rng: random.Random) -> str
                                for feats, counts in lex.forms.get((infinitive, "VERB"), {}).items())
         if known_infinitive and (tagged or t.i == t.sent.start):
             cands.append((t, _match_case(t.text, infinitive)))
-    if not cands:
-        return None
-    t, new = rng.choice(cands)
-    d.replace(t.i, new)
-    return "infinitive instead of imperative"
+    return _apply(d, rng, cands, "infinitive instead of imperative")
 
 
 def v2_violation(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
@@ -429,16 +405,18 @@ def v2_violation(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
     for root in d.doc:
         if root.dep_ != "ROOT":
             continue
-        # The finite verb is the root itself, or its auxiliary/copula ("har ätit", "är kallt").
-        v = root if "Fin" in root.morph.get("VerbForm") else next(
-            (c for c in root.children if c.dep_ in _AUXILIARY and "Fin" in c.morph.get("VerbForm")), None)
+        v = _finite_verb(root)
         if v is None or v.i == v.sent.start:
             continue
+        if v.lemma_ == "gälla" and d.doc[v.i - 1].text.lower() == "vad":
+            continue  # "Vad gäller X" and "Vad X gäller" are both fine
         subjects = [c for c in root.children if c.dep_.startswith("nsubj") and c.i > v.i]
         if not subjects:
             continue
         s = subjects[0]
         span = range(s.left_edge.i, s.right_edge.i + 1)
+        if d.doc[span.start].is_punct or d.doc[span[-1]].is_punct:
+            continue  # quoted subjects: moving them would only move the quotation marks
         if span.start > v.i and d.free(v.i, *span):
             cands.append((v, span))
     if not cands:
@@ -448,17 +426,15 @@ def v2_violation(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
     return "verb-second word order violated"
 
 
-# Clause adverbs: in a main clause they follow the finite verb ("Han kom inte", not "Han inte
-# kom"). In a subordinate clause they precede it ("att han inte kom"), but only some sound wrong
-# after it: "att han kom också/ofta/bara" is fine, "att han kom inte/aldrig" is not. "bara" and
-# "kanske" may precede the verb even in main clauses ("Han bara gick", "Han kanske kommer").
+# Clause adverbs follow the finite verb in main clauses ("Han kom inte") and precede it in
+# subordinate clauses ("att han inte kom"); only some sound wrong after it there ("att han kom ofta"
+# is fine). "bara" and "kanske" may precede the verb in main clauses too.
 _MAIN_CLAUSE_ADVERBS = {"inte", "aldrig", "alltid", "ofta", "sällan", "redan", "också", "ju", "nog",
                         "fortfarande", "verkligen", "egentligen", "faktiskt", "förmodligen", "troligen",
                         "knappast"}
 _SUBORDINATE_ADVERBS = {"inte", "aldrig", "ju", "knappast", "fortfarande", "verkligen", "egentligen",
                         "förmodligen", "troligen"}
 _MOVABLE_ADVERBS = _MAIN_CLAUSE_ADVERBS | {"bara", "kanske"}
-_SUBORDINATE = {"ccomp", "advcl", "acl", "acl:relcl", "csubj"}
 
 
 def adverb_placement(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
@@ -470,12 +446,10 @@ def adverb_placement(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
         if word not in _MAIN_CLAUSE_ADVERBS or not d.free(a.i):
             continue
         clause = a.head
-        # The finite verb is the clause head itself, or its auxiliary/copula ("kan komma", "är sjuk").
-        finite = clause if "Fin" in clause.morph.get("VerbForm") else next(
-            (c for c in clause.children if c.dep_ in _AUXILIARY and "Fin" in c.morph.get("VerbForm")), None)
+        finite = _finite_verb(clause)
         if finite is None or not d.free(finite.i):
             continue
-        subordinate = clause.dep_ in _SUBORDINATE or any(c.dep_ == "mark" for c in clause.children)
+        subordinate = _is_subordinate(clause)
         if subordinate and word in _SUBORDINATE_ADVERBS and a.i == finite.i - 1:
             cands.append((range(finite.i, finite.i + 1), a.i))  # verb jumps in front of the adverb
         elif clause.dep_ == "ROOT" and a.i == finite.i + 1 and any(
@@ -499,7 +473,7 @@ def subordinate_inversion(d: Draft, lex: Lexicon, rng: random.Random) -> str | N
         if (v.pos_ not in ("VERB", "AUX") or "Fin" not in v.morph.get("VerbForm")
                 or not _in_subordinate_clause(v) or not d.free(v.i)):
             continue
-        clause = v.head if v.dep_ in ("aux", "aux:pass", "cop") else v
+        clause = _clause_head(v)
         subjects = [c for c in clause.children if c.dep_.startswith("nsubj") and c.i < v.i]
         if not subjects:
             continue
@@ -540,18 +514,14 @@ def split_compound(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
             # A short or rare right part is often a fragment or foreign word ("använd are").
             if left_ok and len(right) >= 4 and lex.known(right, min_count=5):
                 cands.append((t, f"{left} {right}"))
-    if not cands:
-        return None
-    t, new = rng.choice(cands)
-    d.replace(t.i, new)
-    return "compound written as two words"
+    return _apply(d, rng, cands, "compound written as two words")
 
 
 def wrong_plural(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
     """medarbetare -> medarbetarer; flickor -> flickar: wrong plural ending."""
     cands = []
     for t in d.doc:
-        if (t.pos_ != "NOUN" or "Plur" not in t.morph.get("Number") or not t.is_alpha
+        if (t.pos_ != "NOUN" or "Plur" not in t.morph.get("Number") or not t.is_alpha or _is_name(t)
                 or t.dep_ == "ROOT" or not d.free(t.i)):  # ROOT "nouns" are mostly mis-tagged verbs
             continue
         word = t.text.lower()
@@ -567,11 +537,7 @@ def wrong_plural(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
         new_forms = [f for f in new_forms if not lex.known(f, min_count=1)]  # must not be a real word
         if new_forms:
             cands.append((t, _match_case(t.text, rng.choice(new_forms))))
-    if not cands:
-        return None
-    t, new = rng.choice(cands)
-    d.replace(t.i, new)
-    return "wrong plural form"
+    return _apply(d, rng, cands, "wrong plural form")
 
 
 _SUBJECT_TO_OBJECT = {"jag": "mig", "du": "dig", "han": "honom", "hon": "henne", "vi": "oss", "de": "dem"}
@@ -586,30 +552,22 @@ def wrong_pronoun(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
         if t.pos_ != "PRON" or not d.free(t.i):
             continue
         if word in _SUBJECT_TO_OBJECT and t.dep_.startswith("nsubj"):
-            cands.append((t, _SUBJECT_TO_OBJECT[word]))
+            new = _SUBJECT_TO_OBJECT[word]
         elif word in _OBJECT_TO_SUBJECT and t.dep_ in ("obj", "iobj", "obl"):
-            cands.append((t, _OBJECT_TO_SUBJECT[word]))
+            new = _OBJECT_TO_SUBJECT[word]
         elif word in ("sin", "sitt", "sina"):
             subject = next((c for c in t.head.head.children if c.dep_.startswith("nsubj")), None)
-            if subject is not None and "Plur" in subject.morph.get("Number"):
-                cands.append((t, "deras"))  # reflexive possessive with a plural subject
-    if not cands:
-        return None
-    t, new = rng.choice(cands)
-    d.replace(t.i, _match_case(t.text, new))
-    return "wrong pronoun form"
+            if subject is None or "Plur" not in subject.morph.get("Number"):
+                continue
+            new = "deras"  # reflexive possessive with a plural subject
+        else:
+            continue
+        cands.append((t, _match_case(t.text, new)))
+    return _apply(d, rng, cands, "wrong pronoun form")
 
 
-# Words that govern one fixed preposition, with typical learner substitutions. A free swap
-# ("i tjugo minuter" -> "på tjugo minuter") is too often still grammatical, so swaps are
-# limited to these governed prepositions plus "i" before place names ("bor på Sverige").
-# Substitutes must be wrong in every reading, which rules out particle verbs and other
-# senses: tänka om/över, tro om, lita till, titta till/mot, lyssna till, svara för, handla på
-# (shop at), prata på, berätta för (tell someone), vänta till (wait until), längta till,
-# rädd om, beroende på, bero av, jämföra mot, bidra med, söka på/av, lyssna av, leta på,
-# gifta sig på, fokusera om, be för (pray for), trött av, satsa i, känd av; "arbeta med" and
-# "prata om" have no safe substitute (arbeta på/för/av, prata på/för/av sig). "intressera sig för"
-# is correct, so only the adjective "intresserad av" is included.
+# Words that govern a fixed preposition, with substitutes that are wrong in every reading (so
+# not particle verbs such as "tänka om" or "lyssna till"). Free swaps are too often grammatical.
 _GOVERNED_PREPOSITIONS = {
     ("vänta", "på"): ("för", "av"), ("tänka", "på"): ("för", "av"), ("tro", "på"): ("i", "för"),
     ("lita", "på"): ("i", "för"), ("titta", "på"): ("för", "av"), ("lyssna", "på"): ("för",),
@@ -638,34 +596,55 @@ def wrong_preposition(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
         prep, noun = t.text.lower(), t.head
         governor = noun.head.lemma_.lower()
         if (governor, prep) in _GOVERNED_PREPOSITIONS:
-            cands.append((t, rng.choice(_GOVERNED_PREPOSITIONS[(governor, prep)])))
-        elif prep == "i" and noun.pos_ == "PROPN" and not noun.text.isupper():  # "på SCF" (an organisation) is fine
-            cands.append((t, "på"))
-    if not cands:
-        return None
-    t, new = rng.choice(cands)
-    d.replace(t.i, _match_case(t.text, new))
-    return "wrong or missing preposition"
+            cands.append((t, _match_case(t.text, rng.choice(_GOVERNED_PREPOSITIONS[(governor, prep)]))))
+        elif prep == "i" and noun.pos_ == "PROPN" and not noun.text.isupper():  # "på SCF" is fine
+            cands.append((t, _match_case(t.text, "på")))
+    return _apply(d, rng, cands, "wrong or missing preposition")
 
 
 def missing_subject(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
     """Det snöar ute nu -> Snöar ute nu; Igår gick jag -> Igår gick: dropped subject.
 
-    A sentence-initial personal pronoun is not dropped: "Köpte en ny jacka." is acceptable
-    informal (diary-style) Swedish. Expletive "det" and inverted subjects cannot be dropped.
+    Sentence-initial personal pronouns are kept, since "Köpte en ny jacka." is fine informally.
     """
     def droppable(t: Token) -> bool:
         if t.i == t.sent.start:
             return t.text.lower() == "det"
         return t.i == t.head.i + 1 and t.text.lower() in ("det", "jag", "vi", "han", "hon", "de", "du")
 
-    cands = [t for t in d.doc if t.pos_ == "PRON" and t.dep_ in ("nsubj", "expl") and d.free(t.i)
+    cands = [(t, "") for t in d.doc if t.pos_ == "PRON" and t.dep_ in ("nsubj", "expl") and d.free(t.i)
              and t.head.dep_ == "ROOT" and droppable(t)]
-    if not cands:
-        return None
-    t = rng.choice(cands)
-    d.replace(t.i, "")
-    return "missing subject"
+    return _apply(d, rng, cands, "missing subject")
+
+
+# Governed prepositions that cannot be dropped ("Jag väntar bussen"). Verbs that also take a bare
+# object ("tro honom", "titta tv") are left out.
+_REQUIRED_PREPOSITIONS = {
+    ("vänta", "på"), ("tänka", "på"), ("lita", "på"), ("lyssna", "på"), ("bero", "på"), ("tycka", "om"),
+    ("delta", "i"), ("intresserad", "av"), ("rädd", "för"), ("beroende", "av"), ("ansvara", "för"),
+    ("bestå", "av"), ("sträva", "efter"), ("ansöka", "om"), ("fundera", "på"), ("stolt", "över"),
+    ("nöjd", "med"), ("trött", "på"), ("kär", "i"), ("längta", "efter"), ("leta", "efter"), ("känd", "för"),
+}
+
+
+def missing_word(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
+    """Jag väntar på bussen -> Jag väntar bussen; Jag har ätit -> Jag ätit; Han är sjuk -> Han
+    sjuk; Mannen som kom -> Mannen kom: a required function word left out.
+
+    Only words that are required in every reading: governed prepositions, "har/hade" and the
+    copula in main clauses (optional in subordinate ones), and subject (not object) "som".
+    """
+    cands = []
+    for t in d.doc:
+        if not d.free(t.i) or t.i == t.sent.start:
+            continue
+        word, head = t.text.lower(), t.head
+        if ((t.dep_ == "case" and (head.head.lemma_.lower(), word) in _REQUIRED_PREPOSITIONS)
+                or (word in ("har", "hade", "är", "var") and t.dep_ in ("aux", "cop") and head.dep_ == "ROOT"
+                    and (t.dep_ == "cop" or "Sup" in head.morph.get("VerbForm")))
+                or (word == "som" and t.dep_.startswith("nsubj") and head.dep_ == "acl:relcl")):
+            cands.append((t, ""))
+    return _apply(d, rng, cands, "missing word")
 
 
 _MODALS = {"kan", "ska", "skall", "vill", "måste", "bör", "får", "kunde", "skulle", "ville", "borde"}
@@ -673,54 +652,44 @@ _MODALS = {"kan", "ska", "skall", "vill", "måste", "bör", "får", "kunde", "sk
 
 def superfluous_att(d: Draft, lex: Lexicon, rng: random.Random) -> str | None:
     """Jag kan simma -> Jag kan att simma: infinitive marker after a modal verb."""
-    cands = [t.head for t in d.doc if t.text.lower() in _MODALS and t.dep_ == "aux"
+    cands = [(t.head, "att " + t.head.text) for t in d.doc if t.text.lower() in _MODALS and t.dep_ == "aux"
              and "Inf" in t.head.morph.get("VerbForm") and t.head.i > t.i and d.free(t.head.i)
              and not any(c.text.lower() == "att" for c in t.head.children)]
-    if not cands:
-        return None
-    v = rng.choice(cands)
-    d.replace(v.i, "att " + v.text)
-    return "superfluous word"
+    return _apply(d, rng, cands, "superfluous word")
 
 
-# Target: how often each error type occurs among the toy data's poor examples (its "wrong verb
-# form" errors are split between ordinary form swaps and over-regularised strong verbs, and its
-# agreement errors between adjectives, participles and comparatives).
+# Target error mix: counts among the toy data's annotated errors. missing_word is rare there but
+# the most common learner error in DaLAJ-GED, so it gets a small share (~3%) for robustness.
 ERROR_TARGETS: dict[ErrorRule, float] = {
     wrong_verb_form: 30, regularized_verb: 10, adjective_agreement: 29, participle_agreement: 8,
     periphrastic_comparison: 5, wrong_definiteness: 31, v2_violation: 31, wrong_gender: 27,
     adverb_placement: 18, subordinate_inversion: 4, wrong_pronoun: 17, wrong_preposition: 17,
     split_compound: 15, wrong_plural: 9, missing_subject: 5, superfluous_att: 4,
-    infinitive_for_imperative: 3,
+    infinitive_for_imperative: 3, missing_word: 8,
 }
-# Sampling weights, calibrated with scripts/calibrate_error_weights.py so that the error mix of
-# the final training set (after length resampling) matches ERROR_TARGETS. Rules that rarely
-# find a place need large weights: a V2 violation needs an inverted subject, which few
-# (especially short) sentences have. V2 and adverb placement stay ~1 point below target even
-# at the top weight, because they are already chosen wherever they apply.
+# Sampling weights from scripts/calibrate_error_weights.py, so the training set's error mix
+# matches ERROR_TARGETS. Rules that rarely find a place (V2, adverb placement) need large weights.
 ERROR_RULES: dict[ErrorRule, float] = {
-    wrong_verb_form: 0.625, regularized_verb: 8.67, adjective_agreement: 4.93, participle_agreement: 7.21,
-    periphrastic_comparison: 12.2, wrong_definiteness: 2.16, v2_violation: 31.6, wrong_gender: 5.55,
-    adverb_placement: 100, subordinate_inversion: 0.942, wrong_pronoun: 1.26, wrong_preposition: 32.9,
-    split_compound: 0.948, wrong_plural: 0.282, missing_subject: 2.74, superfluous_att: 0.898,
-    infinitive_for_imperative: 6.65,
+    wrong_verb_form: 0.278, regularized_verb: 5.02, adjective_agreement: 2.79, participle_agreement: 4.07,
+    periphrastic_comparison: 8.98, wrong_definiteness: 1.39, v2_violation: 20.5, wrong_gender: 2.82,
+    adverb_placement: 100, subordinate_inversion: 0.42, wrong_pronoun: 0.55, wrong_preposition: 29.2,
+    split_compound: 0.44, wrong_plural: 0.172, missing_subject: 1.3, superfluous_att: 0.388,
+    infinitive_for_imperative: 2.8, missing_word: 0.341,
 }
 
 
 def inject_errors(doc: Doc, lexicon: Lexicon, rng: random.Random, n_errors: int,
                   rules: dict[ErrorRule, float] | None = None) -> tuple[str, list[str]] | None:
-    """Introduce up to n_errors errors of different types. Returns (text, error descriptions),
-    or None if no error rule applies to this passage. `rules` maps rules to sampling weights
-    (default ERROR_RULES)."""
+    """Introduce up to n_errors errors of different types, with rules sampled by weight
+    (default ERROR_RULES). Returns (text, error types), or None if no rule applies."""
     draft = Draft(doc)
     remaining = dict(ERROR_RULES if rules is None else rules)
     errors: list[str] = []
+    text = draft.render()
     while remaining and len(errors) < n_errors:
         fn = rng.choices(list(remaining), weights=list(remaining.values()))[0]
         del remaining[fn]
-        if (description := fn(draft, lexicon, rng)) is not None:
-            errors.append(description)
-    if not errors:
-        return None
-    text = draft.render()
-    return (text, errors) if text != doc.text.strip() else None
+        if (description := fn(draft, lexicon, rng)) is not None and (new := draft.render()) != text:
+            errors.append(description)  # only edits that change the text count as errors
+            text = new
+    return (text, errors) if errors else None

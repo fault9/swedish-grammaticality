@@ -1,50 +1,91 @@
 # Swedish Grammaticality Scoring
 
-A model that reads Swedish text and returns a score between 0 (ungrammatical) and 1 (well-formed Swedish).
+Scores Swedish text from 0 (ungrammatical) to 1 (well-formed). A fine-tuned KB-BERT (125M parameters)
+trained on synthetic errors and learner errors from DaLAJ-GED.
 
-> Work in progress. Model, dataset and paper links will be added here.
+- Model: [fault9/swedish-grammaticality-kb-bert](https://huggingface.co/fault9/swedish-grammaticality-kb-bert)
+- Data: [fault9/swedish-grammaticality-pairs](https://huggingface.co/datasets/fault9/swedish-grammaticality-pairs)
 
-## Repository layout
+## Quick start
 
-```
-predict.py            # submission entry point
-evaluate.py           # organisers' evaluation script (unchanged)
-data/                 # organisers' toy data: train.jsonl, test.jsonl, test_labels.jsonl
-baselines/svr/        # organisers' starter baseline (ModernBERT-large embeddings + SVR)
-src/grammaticality/   # library code: data generation, training, inference
-scripts/              # command-line entry points for each pipeline step
-tests/                # unit tests (pytest)
-```
-
-## Setup
-
-Tested with Python 3.13 on Windows 11 and an NVIDIA RTX 3090 (CUDA 12.8 wheels).
+Python 3.11+. Install torch for your hardware first, then the rest:
 
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
-pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128   # or .../whl/cpu
+pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128   # GPU, or .../whl/cpu
 pip install -r requirements.txt
-pip install -e .
+
+python predict.py --input data/test.jsonl --output scores.jsonl
+python evaluate.py
 ```
 
-## Baseline
+The first run downloads the model (250 MB) from the Hugging Face Hub, pinned to an exact revision; later
+runs use the local cache. A GPU is used if available, otherwise the CPU. No `pip install -e .` is needed.
+
+Input lines are `{"id": ..., "text": "..."}` and output lines `{"id": ..., "score": float}`.
+
+## Results
+
+Toy test set (120 texts), measured with `evaluate.py` including model loading. RTX 3090, Intel Core
+i7-9700K, Windows 11.
+
+| Model | Spearman | ROC-AUC | Texts/min |
+|---|---|---|---|
+| Starter baseline (ModernBERT-large + SVR) | 0.528 | 0.783 | 636 |
+| KB-BERT, this repo (GPU, bfloat16) | 0.868 | 0.996 | 1,800 |
+| KB-BERT, this repo (CPU, float32) | 0.864 | 0.996 | 1,280 |
+
+## Reproducing the model
 
 ```bash
-python baselines/svr/train.py
-python evaluate.py --repo baselines/svr
+pip install -r requirements-train.txt
+pip install -e .
+pytest
 ```
 
-## Reproducing everything from scratch
+The training data used for the submitted model is on the Hub; to train on it directly:
 
-To be documented as the pipeline is built: data download → cleaning → error generation → training → export.
-All random seeds are fixed in code and all dependency versions are pinned in `requirements.txt`.
+```bash
+hf download fault9/swedish-grammaticality-pairs --repo-type dataset --local-dir data/generated
+python scripts/train.py --model KBLab/bert-base-swedish-cased --seed 14 --out checkpoints/kb-bert
+python predict.py --model checkpoints/kb-bert/best --input data/test.jsonl --output scores.jsonl
+```
 
-## Results so far
+Training takes about 10 minutes on an RTX 3090. All seeds are fixed, and exact versions are in
+`requirements-lock.txt`.
 
-Toy test set (120 examples), RTX 3090, timing includes model loading:
+To rebuild the data from the raw sources instead (FinePDFs, Wikipedia, Tatoeba, DaLAJ-GED):
 
-| Model | Spearman | ROC-AUC | Samples/min |
-|---|---|---|---|
-| Starter baseline (ModernBERT-large mean-pool + SVR) | 0.528 | 0.783 | 636 |
-| Fine-tuned ModernBERT-base (synthetic pairs + DaLAJ, BCE + ranking loss) | 0.818 | 0.966 | 885 |
+```bash
+python scripts/build_clean_corpus.py      # 100,000 clean passages  -> data/generated/clean.jsonl
+python scripts/build_pairs.py             # inject synthetic errors -> data/generated/pairs.jsonl
+python scripts/build_training_set.py      # train / validation / test_dalaj splits
+```
+
+The published data was built with the code at commit `d856cd3` (generator v2 in the paper). Later
+commits add a filter for letter-spaced PDF text and a revised generator (v3), so to rebuild the
+published data exactly, run the three steps above after `git checkout d856cd3`.
+
+## Other scripts
+
+| Script | Purpose |
+|---|---|
+| `scripts/calibrate_error_weights.py` | fit the error rules' sampling weights to the toy error mix |
+| `scripts/compare_error_mix.py` | compare the error types in the toy data and DaLAJ-GED |
+| `scripts/compare_checkpoints.py` | evaluate checkpoints on toy train, DaLAJ-GED and ScaLA-sv |
+| `scripts/relabel_by_severity.py`, `scripts/evaluate_severity.py` | error-severity label experiment |
+| `scripts/publish_to_hub.py` | upload model and data to the Hugging Face Hub |
+| `baselines/svr/` | the organisers' starter baseline: `python baselines/svr/train.py`, then `python evaluate.py --repo baselines/svr` |
+
+## Layout
+
+```
+predict.py            submission entry point
+evaluate.py           organisers' evaluation script (unchanged)
+data/                 organisers' toy data
+src/grammaticality/   library: text cleaning, error generation, training model, fast inference
+scripts/              pipeline and analysis entry points
+tests/                unit tests
+hub/                  model and dataset cards
+```

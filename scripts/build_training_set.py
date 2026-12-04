@@ -4,12 +4,9 @@
 
 Inputs:  data/generated/pairs.jsonl (step 2), DaLAJ-GED from Superlim 2, the organisers' toy data.
 Outputs (data/generated/):
-  train.jsonl            synthetic pairs, resampled to the toy data's length distribution,
-                         plus DaLAJ-GED train pairs (real learner errors)
-  validation.jsonl       2% of synthetic groups + DaLAJ-GED dev pairs (model selection)
-  test_dalaj.jsonl       DaLAJ-GED test pairs: does training on synthetic errors transfer to real ones?
-The toy train set (data/train.jsonl) is used for validation as-is; the toy test set is never
-used before final evaluation.
+  train.jsonl       synthetic pairs resampled to the toy length distribution + DaLAJ-GED train
+  validation.jsonl  2% of synthetic groups + DaLAJ-GED dev (model selection)
+  test_dalaj.jsonl  DaLAJ-GED test (transfer to real learner errors)
 """
 
 import argparse
@@ -20,26 +17,10 @@ from pathlib import Path
 from grammaticality.error_generation import SCORE_BY_ERRORS
 from grammaticality.io import read_jsonl, write_jsonl
 from grammaticality.sources import DALAJ, iter_dalaj_pairs
+from grammaticality.text import length_bin, target_length_shares
 
 REPO = Path(__file__).resolve().parents[1]
 OUT = REPO / "data/generated"
-
-# Upper edges (in words) of the length bins used for resampling.
-LENGTH_BINS = (5, 10, 15, 20, 30, 60, 10_000)
-LONG_SHARE = 0.10  # share of the 30-60 word bin, beyond what the toy data has (robustness)
-
-
-def length_bin(text: str) -> int:
-    n = len(text.split())
-    return next(i for i, edge in enumerate(LENGTH_BINS) if n <= edge)
-
-
-def target_length_shares(toy_rows: list[dict]) -> dict[int, float]:
-    """Toy data's length distribution, with LONG_SHARE moved to the 30-60 word bin."""
-    counts = Counter(length_bin(r["text"]) for r in toy_rows)
-    shares = {b: (1 - LONG_SHARE) * counts[b] / len(toy_rows) for b in range(len(LENGTH_BINS))}
-    shares[LENGTH_BINS.index(60)] += LONG_SHARE
-    return shares
 
 
 def resample_groups(groups: dict[str, list[dict]], shares: dict[int, float], rng: random.Random) -> list[str]:

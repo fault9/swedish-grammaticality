@@ -1,13 +1,10 @@
 """Fine-tune a Swedish encoder to score grammaticality.
 
-    python scripts/train.py --model AI-Sweden-Models/ModernBERT-base --out checkpoints/modernbert-base
+    python scripts/train.py --model KBLab/bert-base-swedish-cased --seed 14 --out checkpoints/kb-bert
 
-Loss = BCE(sigmoid(logit), target score) + rank_weight * pairwise logistic loss, where every
-clean text should score above its own copy with errors. The ranking term matches the evaluation
-metrics (Spearman, ROC-AUC), which only care about order. Batches are built from whole groups,
-so both members of a pair are always in the same batch.
-
-The checkpoint with the best Spearman + ROC-AUC on the organisers' toy training set is kept.
+Loss = BCE(sigmoid(logit), target) + rank_weight * softplus(logit_poor - logit_good), with both
+texts of a pair in the same batch. Two checkpoints are kept: `best` (Spearman + ROC-AUC averaged
+over toy train and DaLAJ-GED dev) and `best_toy` (toy train only).
 """
 
 import argparse
@@ -18,16 +15,19 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-import numpy as np
 import torch
 import torch.nn.functional as F
 from transformers import get_linear_schedule_with_warmup, set_seed
 
+from grammaticality.inference import MAX_LENGTH, pick_device
 from grammaticality.io import read_jsonl
-from grammaticality.metrics import score_predictions
-from grammaticality.model import MAX_LENGTH, load_model, pick_device, score_texts
+from grammaticality.metrics import pair_accuracy, score_predictions
+from grammaticality.model import load_model, score_texts
 
 REPO = Path(__file__).resolve().parents[1]
+
+# Checkpoint selection criteria: output folder -> evaluation sets whose Spearman + ROC-AUC are averaged.
+SELECTION = {"best": ("toy", "val_dalaj"), "best_toy": ("toy",)}
 
 
 def group_batches(rows: list[dict], groups_per_batch: int, rng: random.Random) -> list[list[dict]]:
@@ -48,17 +48,20 @@ def pairwise_loss(logits: torch.Tensor, batch: list[dict]) -> torch.Tensor:
     pairs = [(g["good"], g["poor"]) for g in index.values() if "good" in g and "poor" in g]
     if not pairs:
         return logits.new_zeros(())
-    good, poor = map(list, zip(*pairs))
+    good, poor = map(list, zip(*pairs, strict=True))
     return F.softplus(logits[poor] - logits[good]).mean()
 
 
-def pair_accuracy(rows: list[dict], scores: np.ndarray) -> float:
-    """Share of pairs where the clean text scores higher than its copy with errors."""
-    by_group = defaultdict(dict)
-    for r, s in zip(rows, scores):
-        by_group[r["group"]][r["label"]] = s
-    pairs = [g for g in by_group.values() if "good" in g and "poor" in g]
-    return float(np.mean([g["good"] > g["poor"] for g in pairs])) if pairs else float("nan")
+def save_if_best(model, tokenizer, metrics: dict, best: dict, out: Path) -> None:
+    """Save a checkpoint for every selection criterion that improved."""
+    for name, sets in SELECTION.items():
+        value = sum(metrics[f"{s}/spearman"] + metrics[f"{s}/roc_auc"] for s in sets) / len(sets)
+        if value > best[name]:
+            best[name] = value
+            model.save_pretrained(out / name)
+            tokenizer.save_pretrained(out / name)
+            (out / name / "metrics.json").write_text(json.dumps(metrics, indent=2))
+            print(f"  saved {name} ({' + '.join(sets)}: {value:.3f})")
 
 
 def evaluate(tokenizer, model, eval_sets: dict[str, list[dict]]) -> dict[str, float]:
@@ -74,7 +77,7 @@ def evaluate(tokenizer, model, eval_sets: dict[str, list[dict]]) -> dict[str, fl
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--model", default="AI-Sweden-Models/ModernBERT-base")
+    parser.add_argument("--model", default="KBLab/bert-base-swedish-cased")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--train", type=Path, default=REPO / "data/generated/train.jsonl")
     parser.add_argument("--validation", type=Path, default=REPO / "data/generated/validation.jsonl")
@@ -120,7 +123,7 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "train_args.json").write_text(json.dumps({k: str(v) for k, v in vars(args).items()}, indent=2))
     with open(args.out / "log.jsonl", "w", encoding="utf-8") as log:
-        best, step, start = -math.inf, 0, time.time()
+        best, step, start = dict.fromkeys(SELECTION, -math.inf), 0, time.time()
         print(f"{total_steps} steps on {device}, {len(train_rows)} training rows")
 
         model.train()
@@ -148,14 +151,8 @@ def main() -> None:
                     metrics = {"step": step, **evaluate(tokenizer, model, eval_sets)}
                     log.write(json.dumps(metrics) + "\n")
                     log.flush()
-                    selection = metrics["toy/spearman"] + metrics["toy/roc_auc"]
                     print("  " + "  ".join(f"{k} {v:.3f}" for k, v in metrics.items() if k != "step"))
-                    if selection > best:
-                        best = selection
-                        model.save_pretrained(args.out / "best")
-                        tokenizer.save_pretrained(args.out / "best")
-                        (args.out / "best" / "metrics.json").write_text(json.dumps(metrics, indent=2))
-                        print(f"  saved new best (toy spearman + auc = {selection:.3f})")
+                    save_if_best(model, tokenizer, metrics, best, args.out)
                 if step >= total_steps:
                     break
 

@@ -11,8 +11,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))  # works without `pip install -e .`
 
-from grammaticality.io import read_jsonl, write_jsonl  # noqa: E402
 from grammaticality.inference import load_scorer  # noqa: E402
+from grammaticality.io import read_jsonl, write_jsonl  # noqa: E402
 
 # The submitted model on the Hugging Face Hub, pinned to an exact upload.
 DEFAULT_MODEL = "fault9/swedish-grammaticality-kb-bert"
@@ -30,8 +30,8 @@ def main() -> None:
 
     rows = read_jsonl(args.input)
     scorer = load_scorer(args.model, args.revision)
-    scores = scorer.score([r["text"] for r in rows], batch_size=args.batch_size)
-    write_jsonl(args.output, ({"id": r["id"], "score": float(s)} for r, s in zip(rows, scores)))
+    scores = scorer.score([r.get("text") or "" for r in rows], batch_size=args.batch_size)
+    write_jsonl(args.output, ({"id": r["id"], "score": float(s)} for r, s in zip(rows, scores, strict=True)))
 
 
 if __name__ == "__main__":

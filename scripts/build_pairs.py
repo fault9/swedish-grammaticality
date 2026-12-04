@@ -14,11 +14,10 @@ from pathlib import Path
 
 import spacy
 
-from grammaticality.error_generation import ERROR_COUNT_WEIGHTS, SCORE_BY_ERRORS, Lexicon, inject_errors
+from grammaticality.error_generation import ERROR_COUNT_WEIGHTS, SCORE_BY_ERRORS, SPACY_MODEL, Lexicon, inject_errors
 from grammaticality.io import read_jsonl, write_jsonl
 
 REPO = Path(__file__).resolve().parents[1]
-SPACY_MODEL = "sv_core_news_sm"
 
 
 def main() -> None:
@@ -40,7 +39,7 @@ def main() -> None:
 
     print("Injecting errors ...")
     rows, error_counts, n_with_errors = [], Counter(), 0
-    for row, doc in zip(clean, nlp.pipe(texts, batch_size=512)):
+    for row, doc in zip(clean, nlp.pipe(texts, batch_size=512), strict=True):
         meta = {"group": row["id"], "source": row["source"], "license": row["license"]}
         rows.append({"id": row["id"], "text": row["text"], "score": SCORE_BY_ERRORS[0],
                      "label": "good", "errors": [], **meta})

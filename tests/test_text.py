@@ -2,8 +2,7 @@ import random
 
 import pytest
 
-from grammaticality.text import (clean_paragraph_sentences, dedup_key, is_clean_sentence,
-                                 sample_passage, split_sentences)
+from grammaticality.text import clean_paragraph_sentences, dedup_key, is_clean_sentence, sample_passage, split_sentences
 
 
 def test_split_sentences_respects_swedish_abbreviations():
@@ -23,6 +22,7 @@ def test_split_sentences_handles_questions_and_newlines():
     "Kommunen har beslutat att bygga en ny förskola i stadsdelen.",
     "Vad kostar biljetten?",
     "Det finns för- och nackdelar med förslaget.",
+    "Han blev sjuk p g a en sprucken blindtarm, d v s en vanlig åkomma.",  # undotted abbreviations
 ])
 def test_clean_sentences_are_kept(sentence):
     assert is_clean_sentence(sentence)
@@ -40,6 +40,7 @@ def test_clean_sentences_are_kept(sentence):
     ("Mellan 2018 och 2019 ökade 1234 till 5678 st.", "mostly numbers"),
     ("Han ställde ut på Stock­ holm Art Fair.", "soft hyphen from PDF"),
     ("Håret ska blekas vid 170A ¡ C i tio minuter.", "mojibake"),
+    ("Läs om dina rä t tigh e t e r på sidan.", "letter-spaced PDF text"),
 ])
 def test_debris_is_rejected(sentence, reason):
     assert not is_clean_sentence(sentence), reason
@@ -52,8 +53,9 @@ def test_paragraph_with_any_bad_sentence_is_rejected():
 
 def test_sample_passage_is_contiguous_and_seeded():
     sentences = ["Ett ett ett.", "Två två två.", "Tre tre tre.", "Fyra fyra fyra."]
-    a = [sample_passage(sentences, random.Random(0)) for _ in range(20)]
-    b = [sample_passage(sentences, random.Random(0)) for _ in range(20)]
+    rng_a, rng_b = random.Random(0), random.Random(0)
+    a = [sample_passage(sentences, rng_a) for _ in range(20)]
+    b = [sample_passage(sentences, rng_b) for _ in range(20)]
     assert a == b
     assert all(p in " ".join(sentences) for p in a)
 

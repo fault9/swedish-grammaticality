@@ -2,24 +2,21 @@
 
     python scripts/compare_checkpoints.py checkpoints/modernbert-base/best checkpoints/ablation-*/best
 
-Sets: the organisers' toy training set (also used for checkpoint selection, so slightly
-optimistic), held-out synthetic pairs, and the DaLAJ-GED test set (real learner errors).
-The toy test set is deliberately left out: it is reserved for final numbers via evaluate.py.
+Sets: toy train (also used for selection), held-out synthetic pairs, DaLAJ-GED test and ScaLA-sv
+test. The toy test set is left out; it is only used for final numbers via evaluate.py.
 """
 
 import argparse
-import sys
 from pathlib import Path
 
 import torch
 
 from grammaticality.io import read_jsonl
-from grammaticality.metrics import score_predictions
+from grammaticality.metrics import pair_accuracy, score_predictions
 from grammaticality.model import load_model, score_texts
+from grammaticality.sources import load_scala_test
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / "scripts"))
-from train import pair_accuracy  # noqa: E402
 
 
 def main() -> None:
@@ -32,6 +29,7 @@ def main() -> None:
         "toy train": read_jsonl(REPO / "data/train.jsonl"),
         "synthetic val": [r for r in validation if r["source"] != "dalaj"],
         "DaLAJ test": read_jsonl(REPO / "data/generated/test_dalaj.jsonl"),
+        "ScaLA test": load_scala_test(),
     }
     header = ["checkpoint"] + [f"{name} {m}" for name in sets for m in ("Spearman", "AUC", "pair acc")]
     print("| " + " | ".join(header) + " |")

@@ -26,3 +26,9 @@ scores.jsonl
 CLAUDE.md
 CLAUDE.local.md
 .ruff_cache/
+
+# Local annotation helper (generated)
+analysis/annotate.html
+
+# Paper (submitted separately)
+paper/

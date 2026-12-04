@@ -4,6 +4,7 @@ These depend on the pinned spaCy model's analysis (sv_core_news_sm), so they che
 main patterns rather than every possible output.
 """
 
+import copy
 import random
 
 import pytest
@@ -11,9 +12,28 @@ import pytest
 spacy = pytest.importorskip("spacy")
 
 from grammaticality.error_generation import (  # noqa: E402
-    ERROR_RULES, ERROR_TARGETS, Draft, Lexicon, adverb_placement, infinitive_for_imperative, inject_errors,
-    missing_subject, participle_agreement, periphrastic_comparison, regularized_verb, split_compound,
-    subordinate_inversion, superfluous_att, v2_violation, wrong_gender, wrong_preposition, wrong_verb_form)
+    ERROR_RULES,
+    ERROR_TARGETS,
+    Draft,
+    Lexicon,
+    adverb_placement,
+    infinitive_for_imperative,
+    inject_errors,
+    missing_subject,
+    missing_word,
+    participle_agreement,
+    periphrastic_comparison,
+    regularized_verb,
+    split_compound,
+    subordinate_inversion,
+    superfluous_att,
+    v2_violation,
+    wrong_definiteness,
+    wrong_gender,
+    wrong_plural,
+    wrong_preposition,
+    wrong_verb_form,
+)
 
 SENTENCES = [
     "Hur mår du?", "Igår gick jag till affären.", "Han sa att han inte kom eftersom det regnade.",
@@ -61,6 +81,9 @@ def apply(nlp, lexicon, fn, text, seed=0):
     (infinitive_for_imperative, "Ring mig i morgon.", "Ringa mig i morgon."),
     (subordinate_inversion, "Jag vet inte vad han heter.", "Jag vet inte vad heter han."),
     (subordinate_inversion, "Jag undrar om du kan komma.", "Jag undrar om kan du komma."),
+    (missing_word, "Jag väntar på bussen.", "Jag väntar bussen."),
+    (missing_word, "Igår har jag ätit pizza.", "Igår jag ätit pizza."),
+    (missing_word, "Jag känner mannen som bor här.", "Jag känner mannen bor här."),
 ])
 def test_rule_produces_expected_error(nlp, lexicon, fn, text, expected):
     description, output = apply(nlp, lexicon, fn, text)
@@ -87,6 +110,12 @@ def test_regularized_verb(nlp, lexicon, text, expected):
     (infinitive_for_imperative, "Bor du här?"),                    # a question, not an imperative
     (subordinate_inversion, "Mannen som kom var trött."),          # "som" is the subject
     (adverb_placement, "Jag sa att han också kom."),               # "att han kom också" is fine
+    (wrong_plural, "Allt var bra tills Tom tände eld på huset."),  # a name, not a plural noun
+    (wrong_definiteness, "Befolkningen bor i områdena kring älven."),  # "i områden kring" is fine
+    (v2_violation, "Vad gäller skolan finns det mycket att göra."),  # "Vad skolan gäller" is fine
+    (missing_word, "Han sa att han hade ätit."),                   # "att han ätit" is fine
+    (missing_word, "Boken som jag läste var bra."),                # "Boken jag läste" is fine
+    (missing_word, "Jag tror på dig."),                            # "Jag tror dig" is fine
 ])
 def test_rule_finds_no_error_site(nlp, lexicon, fn, text):
     assert apply(nlp, lexicon, fn, text)[0] is None
@@ -106,8 +135,9 @@ def test_ambiguous_form_is_left_alone_when_not_a_verb(nlp, lexicon):
 
 
 def test_adjective_first_part_is_not_split(nlp, lexicon):
-    lexicon.adjectives["stor"] += 10
-    assert apply(nlp, lexicon, split_compound, "Vi bor i en storstad.")[0] is None
+    lex = copy.deepcopy(lexicon)  # do not change the shared fixture
+    lex.adjectives["stor"] += 10
+    assert apply(nlp, lex, split_compound, "Vi bor i en storstad.")[0] is None
 
 
 def test_no_supine_in_subordinate_clause(nlp, lexicon):

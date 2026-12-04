@@ -1,6 +1,7 @@
 """The scoring model: a Swedish encoder with a single-logit head; score = sigmoid(logit).
 
-Shared by training (validation) and predict.py, so both score texts in exactly the same way.
+Loaded through transformers: used for training, validation and analysis, and by predict.py
+for checkpoints that are not BERT (BERT checkpoints use the faster inference.py).
 """
 
 from collections.abc import Sequence

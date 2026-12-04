@@ -15,3 +15,10 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["baselines", "evaluate.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

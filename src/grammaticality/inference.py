@@ -1,11 +1,8 @@
-"""Fast-starting inference: a BERT scorer in plain PyTorch.
+"""Fast-starting inference: the BERT forward pass in plain PyTorch.
 
-Importing transformers' model code takes several seconds (it pulls in torch.distributed,
-torch._dynamo, sympy and scipy), which is most of predict.py's run time on small inputs. A
-fine-tuned BertForSequenceClassification checkpoint is just three files (config.json,
-model.safetensors, tokenizer.json), so this module reads them directly and runs the same forward
-pass with torch, safetensors and tokenizers only. tests/test_inference.py checks that it gives
-the same logits as transformers. Other architectures fall back to the transformers code in model.py.
+Importing transformers takes several seconds, most of predict.py's run time on small inputs, so a
+BERT checkpoint is run with torch, safetensors and tokenizers only (tests/test_inference.py checks
+the logits match). Other architectures fall back to transformers (model.py).
 """
 
 import json

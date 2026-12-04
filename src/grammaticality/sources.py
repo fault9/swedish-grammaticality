@@ -1,4 +1,5 @@
-"""Readers for the clean-text sources. Each yields Documents made of candidate paragraphs.
+"""Data sources: clean-text readers (each yields Documents made of candidate paragraphs),
+DaLAJ-GED learner pairs and the ScaLA-sv test set.
 
 Every source is pinned (dataset revision or snapshot) so the corpus can be rebuilt.
 Tatoeba only publishes a rolling weekly export, so the published Hugging Face dataset
@@ -28,10 +29,11 @@ TATOEBA = Source("tatoeba", "CC-BY-2.0-FR", "Tatoeba Swedish sentences (everyday
 
 DALAJ = Source("dalaj", "CC-BY-4.0", "DaLAJ-GED (Superlim 2): real learner errors from SweLL, with corrections")
 
-FINEPDFS_REVISION ="220bac3acbf07789502c621d2d33952f51ac7f86"
+FINEPDFS_REVISION = "220bac3acbf07789502c621d2d33952f51ac7f86"
 WIKIPEDIA_REVISION = "b04c8d1ceb2f5cd4588862100d08de323dccfbaa"
 SUPERLIM_REVISION = "e70516a7f2397b68e4f2bef3cb984944b1c670eb"
-TATOEBA_URL ="https://downloads.tatoeba.org/exports/per_language/swe/swe_sentences.tsv.bz2"
+SCALA_REVISION = "aded78beae37445bf3917102d0b332049cfc8c99"
+TATOEBA_URL = "https://downloads.tatoeba.org/exports/per_language/swe/swe_sentences.tsv.bz2"
 
 
 @dataclass
@@ -84,7 +86,9 @@ def iter_tatoeba(cache_dir: Path) -> Iterator[Document]:
 
 
 # DaLAJ error categories: M morphology, S syntax/word order, L lexical choice,
-# O orthography (spelling), P punctuation. Learner sentences can combine them ("MS").
+# O orthography (spelling), P punctuation. A sentence with several types is labelled like "L, S";
+# such combined labels are skipped by the category filter below (kept as is, so the published data
+# can be rebuilt exactly).
 DALAJ_GRAMMAR_CATEGORIES = frozenset("MSL")
 
 
@@ -97,14 +101,9 @@ class LearnerPair:
 
 
 def iter_dalaj_pairs(split: str, categories: frozenset[str] = DALAJ_GRAMMAR_CATEGORIES) -> Iterator[LearnerPair]:
-    """Learner sentences from DaLAJ-GED with their correction applied, as minimal pairs.
-
-    DaLAJ's own correct sentences come from textbooks, while the incorrect ones come from learner
-    essays. Training on that contrast would let a model separate the two by style alone. Instead
-    the correct side of each pair is rebuilt from the annotated correction, so both sentences come
-    from the same writer and differ only in the error. Only errors whose categories are all in
-    `categories` are kept (by default no spelling or punctuation errors, which the toy data lacks).
-    """
+    """DaLAJ-GED learner sentences paired with their own correction, so the pair differs only in
+    the error (DaLAJ's correct sentences come from textbooks, a different style). By default,
+    spelling and punctuation errors are skipped."""
     ds = load_dataset("sprakbanken-se/superlim-2", "dalaj-ged-superlim", split=split,
                       revision=SUPERLIM_REVISION)
     for i, row in enumerate(ds):
@@ -126,3 +125,12 @@ def _apply_correction(sentence: str, span: dict, pair: dict) -> str | None:
     if start == stop and correction:  # insertion of a missing word: "De alltid" -> "De var alltid"
         correction += " "
     return " ".join((before + correction + after).split())
+
+
+def load_scala_test() -> list[dict]:
+    """ScaLA-sv test set (evaluation only): 2,048 UD treebank sentences, half corrupted by deleting
+    a word or swapping two neighbours."""
+    ds = load_dataset("mteb/scala_sv_classification", split="test", revision=SCALA_REVISION)
+    return [{"text": r["text"], "label": "good" if r["label"] == "correct" else "poor",
+             "score": 1.0 if r["label"] == "correct" else 0.0, "corruption": r["corruption_type"]}
+            for r in ds]

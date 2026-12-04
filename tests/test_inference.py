@@ -1,5 +1,6 @@
 """The plain-PyTorch BERT scorer must match transformers' BertForSequenceClassification."""
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -7,9 +8,10 @@ import torch
 
 transformers = pytest.importorskip("transformers")
 
-from grammaticality.inference import BertScorer, is_single_logit_bert, load_scorer  # noqa: E402
+from grammaticality.inference import BertScorer, is_single_logit_bert, load_scorer, resolve_model_dir  # noqa: E402
 
-CHECKPOINT = Path(__file__).resolve().parents[1] / "checkpoints/seeds/kb-v2-s14/best"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from predict import DEFAULT_MODEL, DEFAULT_REVISION  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -37,13 +39,14 @@ def test_only_single_logit_bert_uses_the_fast_path(tiny_bert):
     assert not is_single_logit_bert({"model_type": "bert", "id2label": {"0": "a", "1": "b"}})
 
 
-@pytest.mark.skipif(not CHECKPOINT.is_dir(), reason="trained checkpoint not available")
-def test_trained_checkpoint_scores_match_transformers():
+def test_submitted_model_scores_match_transformers():
+    """The submitted model (downloaded from the Hub, or the local cache) scores the same both ways."""
     from grammaticality.model import load_model, score_texts
 
+    model_dir = str(resolve_model_dir(DEFAULT_MODEL, DEFAULT_REVISION))
     texts = ["Kommunen har beslutat att bygga en ny förskola.", "Igår jag gick till affären.", "Hej!"]
     device = torch.device("cpu")
-    tokenizer, model = load_model(str(CHECKPOINT), device)
+    tokenizer, model = load_model(model_dir, device)
     expected = score_texts(texts, tokenizer, model)
-    actual = load_scorer(str(CHECKPOINT), device=device).score(texts)
+    actual = load_scorer(model_dir, device=device).score(texts)
     assert actual == pytest.approx(expected, abs=1e-4)
