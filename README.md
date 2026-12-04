@@ -88,4 +88,6 @@ src/grammaticality/   library: text cleaning, error generation, training model, 
 scripts/              pipeline and analysis entry points
 tests/                unit tests
 hub/                  model and dataset cards
+baselines/svr/        organisers' starter baseline
+analysis/             manual audit of 100 generated pairs
 ```
