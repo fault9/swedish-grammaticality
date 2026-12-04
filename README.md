@@ -63,9 +63,8 @@ python scripts/build_pairs.py             # inject synthetic errors -> data/gene
 python scripts/build_training_set.py      # train / validation / test_dalaj splits
 ```
 
-The published data was built with the code at commit `d856cd3` (generator v2 in the paper). Later
-commits add a filter for letter-spaced PDF text and a revised generator (v3), so to rebuild the
-published data exactly, run the three steps above after `git checkout d856cd3`.
+The published data was built at commit `d856cd3`. Later commits changed the generator and the PDF
+filter, so run `git checkout d856cd3` first to rebuild it exactly.
 
 ## Other scripts
 
