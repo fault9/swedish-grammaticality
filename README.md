@@ -8,7 +8,7 @@ trained on synthetic errors and learner errors from DaLAJ-GED.
 
 ## Quick start
 
-Python 3.11+. Install torch for your hardware first, then the rest:
+Python 3.12+. Install torch for your hardware first, then the rest:
 
 ```bash
 python -m venv .venv

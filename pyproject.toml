@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "grammaticality"
 version = "0.1.0"
 description = "Scoring the grammatical correctness of Swedish text (0 = poor, 1 = good)"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 # Exact, tested versions are pinned in requirements.txt.
 
 [tool.setuptools.packages.find]
