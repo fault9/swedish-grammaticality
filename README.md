@@ -27,8 +27,9 @@ Input lines are `{"id": ..., "text": "..."}` and output lines `{"id": ..., "scor
 
 ## Results
 
-Toy test set (120 texts), measured with `evaluate.py` including model loading. RTX 3090, Intel Core
-i7-9700K, Windows 11.
+Toy test set (120 texts), measured with `evaluate.py` including model loading, with the model already
+in the local cache. `evaluate.py` times the whole `predict.py` run, so a first run adds the 250 MB
+download from the Hugging Face Hub. RTX 3090, Intel Core i7-9700K, Windows 11.
 
 | Model | Spearman | ROC-AUC | Texts/min |
 |---|---|---|---|
