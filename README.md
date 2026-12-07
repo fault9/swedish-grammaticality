@@ -11,7 +11,7 @@ trained on synthetic errors and learner errors from DaLAJ-GED.
 Python 3.12+. Install torch for your hardware first, then the rest:
 
 ```bash
-python -m venv .venv
+python3.12 -m venv .venv    # or any python3.12+; 3.11 cannot install the pinned numpy/scipy
 # Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
 pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128   # GPU, or .../whl/cpu
 pip install -r requirements.txt
